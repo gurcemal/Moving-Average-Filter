@@ -1,0 +1,197 @@
+// LM35 Pin Analog 3
+#define HCSR04_Trig_Pin   PB1  // HC - SR04 Trigger Pin Port B Bit 1  (Arduino Nano/Uno D9)
+#define HCSR04_Echo_Pin   PB2  // HC - SR04 Echo Pin Port B Bit 2     (Arduino Nano/Uno D10)
+#define Temp_HCSR04       25   // ambient temp 25C
+
+uint8_t u8_ADC_Value_L  = 0;
+uint8_t u8_ADC_Value_H  = 0;
+uint16_t u16_ADC_Value  = 0;
+float f_ADC_Voltage     = 0;
+float f_Temp            = 0;
+
+float f_MAF_Temp        = 0;
+float f_wMAF_Temp       = 0;
+float f_eMAF_Temp       = 0;
+
+float f_Distance        = 0;
+float f_MAF_Distance    = 0;
+float f_wMAF_Distance   = 0;
+float f_eMAF_Distance   = 0;
+
+void setup()
+{
+  // ADC INIT
+  ADCSRA |= (1 << ADPS2) | (1 << ADPS1) | (1 << ADPS0);   // Prescaler:128
+  ADMUX  |= (1 << MUX1) | (1 << MUX0);                    //3. analog channel activated (A3)
+  ADMUX  |= (1 << REFS0);                                 // Reference
+  ADMUX  |= (1 << ADLAR);                                 // adjusted left
+  DIDR0  |= (1 << ADC3D);                                 // ADC pin is disabled for digital input
+  ADCSRA |= (1 << ADEN);                                  //  ADC active
+
+  // GPIO INIT
+  DDRB &= (~(1 << HCSR04_Echo_Pin));    // 2. bit of portB is false and input for HCSR04_Echo_Pin
+  DDRB |= (1 << HCSR04_Trig_Pin);       // 1. bit of portB is true and output for HCSR04_Trig_Pin
+
+  Serial.begin(9600);
+
+  PORTB &= (~(1 << HCSR04_Trig_Pin));      // set HCSR04_Trig_Pin low
+}
+void loop()
+{
+/*
+  f_Temp = get_ADC_Temp();
+
+  Serial.print("Temp:");
+  Serial.print(f_Temp);
+
+  Serial.print("\tf_MAF_Temp:");
+  Serial.print(f_MAF_Temp);
+
+  Serial.print("\tf_wMAF_Temp:");
+  Serial.print(f_wMAF_Temp);
+
+  Serial.print("\tf_eMAF_Temp:");
+  Serial.println(f_eMAF_Temp);
+
+  f_MAF_Temp = f_FB_Calc_MAF(f_Temp, 15);
+
+  f_wMAF_Temp = f_FB_Calc_wMAF(f_Temp, 5);
+
+  f_eMAF_Temp = f_FB_Calc_eMAF(f_Temp, 0.1);
+*/
+
+     f_Distance = get_Distance();
+
+    Serial.print("f_Distance:");
+    Serial.print(f_Distance);
+
+    Serial.print("\tf_MAF_Distance:");
+    Serial.print(f_MAF_Distance);
+
+    Serial.print("\tf_wMAF_Distance:");
+    Serial.print(f_wMAF_Distance);
+
+    Serial.print("\tf_eMAF_Distance:");
+    Serial.println(f_eMAF_Distance);
+
+    f_MAF_Distance = f_FB_Calc_MAF(f_Distance, 13);
+
+    f_wMAF_Distance = f_FB_Calc_wMAF(f_Distance, 5);
+
+    f_eMAF_Distance = f_FB_Calc_eMAF(f_Distance, 0.3);
+
+}
+
+///////////////////////////////////////////////////////////////////////////////////////
+// GET TEMP VALUE FROM ADC
+float get_ADC_Temp() {
+  ADCSRA |= (1 << ADSC);    // Start conversation
+  while (ADCSRA & (1 << ADSC))
+  {
+    u8_ADC_Value_L = (ADCL | (0 << ADCL));
+    u8_ADC_Value_H = (ADCH | (0 << ADCH));
+  }
+
+  u8_ADC_Value_L = u8_ADC_Value_L >> 6;
+  u16_ADC_Value = u8_ADC_Value_H << 2;
+  u16_ADC_Value = (u16_ADC_Value | u8_ADC_Value_L);
+  //  Serial.print("u16_ADC_Value:");
+  //  Serial.print(u16_ADC_Value);
+
+  f_ADC_Voltage = (u16_ADC_Value / 1023.0) * 5000;
+  //  Serial.print("    ");
+  //  Serial.print("f_ADC_Voltage:");
+  //  Serial.print(f_ADC_Voltage);
+
+  return f_ADC_Voltage / 10.0;
+}
+///////////////////////////////////////////////////////////////////////////////////////
+
+///////////////////////////////////////////////////////////////////////////////////////
+// GET DISTANCE VALUE
+float get_Distance() {
+  float f_Time_of_Echo;
+  float f_Speed_of_Sound;
+  PORTB |= (1 << HCSR04_Trig_Pin);                  // set HCSR04_Trig_Pin high
+  delayMicroseconds(10);
+  PORTB &= (~(1 << HCSR04_Trig_Pin));                   // set HCSR04_Trig_Pin low
+  cli();                                                // Turn off global interrupt
+  f_Time_of_Echo = pulseIn(10, HIGH, 23529.4);    // max sensor dist ~4m
+  sei();                                                // set Global Interrupt Enable
+  f_Speed_of_Sound = 331.5 + (0.6 * Temp_HCSR04);
+
+  return (((f_Time_of_Echo / 2) * f_Speed_of_Sound) / 1000);  // x=v*t
+}
+///////////////////////////////////////////////////////////////////////////////////////
+
+///////////////////////////////////////////////////////////////////////////////////////
+// SIMPLE MOVING AVERAGE FILTER
+float f_FB_Calc_MAF(float f_in_MAF_InputValue, uint8_t u8_in_MAF_NumberOFSample) {
+  static float MAF_ValuesArray[100];
+  float MAF_Sum_Values = 0;
+
+  MAF_Sum_Values = 0;
+  for (int i = 0 ; i <= u8_in_MAF_NumberOFSample ; i++ ) {
+    MAF_ValuesArray[i] = MAF_ValuesArray[i + 1];
+  }
+  MAF_ValuesArray[u8_in_MAF_NumberOFSample] = f_in_MAF_InputValue;
+  for (int i = 0 ; i < u8_in_MAF_NumberOFSample ; i++ ) {
+    MAF_Sum_Values = MAF_Sum_Values + MAF_ValuesArray[i];
+  }
+  /*
+    for (int i = 0 ; i <= u8_in_MAF_NumberOFSample ; i++ ) {
+      Serial.print(i);
+      Serial.print(":");
+      Serial.print(MAF_ValuesArray[i]);
+      Serial.print("   ");
+    }
+    Serial.println("");
+  */
+  return MAF_Sum_Values / u8_in_MAF_NumberOFSample;
+}
+///////////////////////////////////////////////////////////////////////////////////////
+
+///////////////////////////////////////////////////////////////////////////////////////
+// WEIGHTED MOVING AVERAGE FILTER
+float f_FB_Calc_wMAF(float f_in_wMAF_InputValue, uint8_t u8_in_wMAF_NumberOFSample) {
+  static float wMAF_ValuesArray[5];
+  float WeightsArray[5] = {0.2 , 0.2 , 0.15 , 0.2, 0.25};
+  float wMAF_Sum_Values = 0;
+
+  wMAF_Sum_Values = 0;
+
+  for (int i = 0 ; i < u8_in_wMAF_NumberOFSample ; i++ ) {
+    wMAF_ValuesArray[i] = wMAF_ValuesArray[i + 1];
+  }
+
+  wMAF_ValuesArray[u8_in_wMAF_NumberOFSample - 1] = f_in_wMAF_InputValue;
+
+  for (int i = 0 ; i < u8_in_wMAF_NumberOFSample ; i++ ) {
+    wMAF_Sum_Values = wMAF_Sum_Values + (wMAF_ValuesArray[i] * WeightsArray[i]);
+  }
+  /*
+    for (int i = 0 ; i < u8_in_wMAF_NumberOFSample ; i++ ) {
+      Serial.print(i);
+      Serial.print(":");
+      Serial.print(wMAF_ValuesArray[i]);
+      Serial.print("   ");
+    }
+    Serial.println("");
+  */
+  return wMAF_Sum_Values;
+}
+///////////////////////////////////////////////////////////////////////////////////////
+
+///////////////////////////////////////////////////////////////////////////////////////
+// EXPONENTIAL MOVING AVERAGE FILTER
+float f_FB_Calc_eMAF(float f_in_eMAF_InputValue, float co_eMAF) {
+  static float f_out_FB_Calc_eMAF;
+  static float f_out_FB_Calc_eMAF_old;
+
+  f_out_FB_Calc_eMAF_old = f_out_FB_Calc_eMAF;
+
+  f_out_FB_Calc_eMAF = f_out_FB_Calc_eMAF_old + (co_eMAF * (f_in_eMAF_InputValue - f_out_FB_Calc_eMAF_old));
+
+  return f_out_FB_Calc_eMAF;
+}
+///////////////////////////////////////////////////////////////////////////////////////
